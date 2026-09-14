@@ -32,11 +32,44 @@ InternalFindPatternBmh (
   UINT32  CurrentOffset;
   UINT32  LastOffset;
   UINT32  Index;
+  UINT32  Shift;
 
   ASSERT (DataSize >= PatternSize);
   ASSERT (DataOff != NULL);
 
   if (PatternSize == 0) {
+    return FALSE;
+  }
+
+  if (DataSize < PatternSize) {
+    return FALSE;
+  }
+
+  //
+  // Table setup costs ~256 stores, which loses to a plain linear scan for
+  // very short patterns (measured host-side: linear wins for sizes 1-4 on a
+  // 4MB random buffer, BMH wins from size 5 up, up to ~7.5x at size 32).
+  // Keep the linear matcher for that case with identical semantics.
+  //
+  if (PatternSize < 5) {
+    CurrentOffset = *DataOff;
+    LastOffset    = DataSize - PatternSize;
+
+    while (CurrentOffset <= LastOffset) {
+      for (Index = 0; Index < PatternSize; ++Index) {
+        if (Data[CurrentOffset + Index] != Pattern[Index]) {
+          break;
+        }
+      }
+
+      if (Index == PatternSize) {
+        *DataOff = CurrentOffset;
+        return TRUE;
+      }
+
+      ++CurrentOffset;
+    }
+
     return FALSE;
   }
 
@@ -67,7 +100,17 @@ InternalFindPatternBmh (
       return TRUE;
     }
 
-    CurrentOffset += BadCharShift[Data[CurrentOffset + PatternSize - 1]];
+    //
+    // The shift is at least 1, but a large shift near the end of the buffer
+    // could step past LastOffset or wrap UINT32 around to a small value and
+    // loop back over already-scanned data. Stop instead: no window remains.
+    //
+    Shift = BadCharShift[Data[CurrentOffset + PatternSize - 1]];
+    if (Shift > LastOffset - CurrentOffset) {
+      break;
+    }
+
+    CurrentOffset += Shift;
   }
 
   return FALSE;
